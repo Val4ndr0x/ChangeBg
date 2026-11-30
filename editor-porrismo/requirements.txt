@@ -1,0 +1,16 @@
+# Motor del Editor de Porrismo (Python 3.12).
+# Instalación, desde esta carpeta:
+#   python -m venv .venv
+#   Windows:  .venv\Scripts\python -m pip install -r requirements.txt
+#   Mac:      .venv/bin/python -m pip install -r requirements.txt
+# En Windows con GPU NVIDIA, torch/torchvision con CUDA 12.4 salen de este índice.
+# En Mac se ignora y se instala la versión normal (sin CUDA).
+--extra-index-url https://download.pytorch.org/whl/cu124
+torch==2.6.0
+torchvision==0.21.0
+open_clip_torch==4.2.2
+opencv-python==5.1.0.95
+librosa==1.0.1
+numpy==2.5.4
+pillow==13.0.0
+gradio==6.32.0

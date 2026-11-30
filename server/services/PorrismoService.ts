@@ -9,12 +9,12 @@ const execFileAsync = promisify(execFile)
 
 /**
  * Módulo "Editor de porrismo": la interfaz vive en Nuxt y el motor (IA de visión,
- * postura y ritmo) sigue en Python, en la carpeta hermana `editor-porrismo`.
+ * postura y ritmo) sigue en Python, en la carpeta `editor-porrismo` de este proyecto.
  * Se llama a `cli.py` como proceso aparte, un trabajo a la vez (usa la GPU).
  */
 export const ENGINE_DIR = process.env.PORRISMO_DIR
   ? path.resolve(process.env.PORRISMO_DIR)
-  : path.resolve('../editor-porrismo')
+  : path.resolve('editor-porrismo')
 const PYTHON = process.env.PORRISMO_PYTHON
   || path.join(ENGINE_DIR, '.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python')
 

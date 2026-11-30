@@ -42,3 +42,8 @@ videosslowmotion/
 
 # Editor de porrismo: plantillas, subidas y videos generados
 server/porrismo/
+
+# Motor Python del editor de porrismo: entorno virtual y videos generados
+editor-porrismo/.venv/
+editor-porrismo/salidas/
+__pycache__/
