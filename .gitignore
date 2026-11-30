@@ -24,6 +24,7 @@ logs
 !.env.example
 
 server/models/*.onnx
+server/models/*.task
 server/output/
 public/output/
 
@@ -38,3 +39,6 @@ server/slowmo/
 
 # Videos de salida (pesados, generados)
 videosslowmotion/
+
+# Editor de porrismo: plantillas, subidas y videos generados
+server/porrismo/

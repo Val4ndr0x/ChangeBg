@@ -73,6 +73,56 @@
       </div>
     </details>
 
+    <!-- Franja de colores (se elige también con clic en la página) -->
+    <section id="cz-stripes" class="panel transition" :class="selectedEl === 'stripes' ? 'is-selected' : ''">
+      <div class="flex items-center justify-between">
+        <button type="button" class="panel-title" @click="selectedEl = selectedEl === 'stripes' ? null : 'stripes'">
+          Franja de colores
+        </button>
+        <button type="button" class="toggle" :class="effective.stripes ? 'is-on' : ''" @click="setStyle('stripes', !effective.stripes)">
+          {{ effective.stripes ? '✓ Visible' : '✕ Oculta' }}
+        </button>
+      </div>
+      <div v-if="selectedEl === 'stripes'" class="mt-3 space-y-3" :class="effective.stripes ? '' : 'opacity-50'">
+        <div>
+          <label class="field-label" for="cz-st-op">Intensidad: {{ Math.round((L.style.stripesOpacity ?? STRIPES_DEFAULTS.opacity) * 100) }} %</label>
+          <input
+            id="cz-st-op" type="range" min="0.05" max="1" step="0.05" class="range mt-1.5"
+            :value="L.style.stripesOpacity ?? STRIPES_DEFAULTS.opacity"
+            @input="setStyle('stripesOpacity', Number(($event.target as HTMLInputElement).value))"
+          />
+        </div>
+        <div>
+          <label class="field-label" for="cz-st-h">Alto: {{ L.style.stripesHeight ?? STRIPES_DEFAULTS.height }} px</label>
+          <input
+            id="cz-st-h" type="range" min="24" max="480" step="4" class="range mt-1.5"
+            :value="L.style.stripesHeight ?? STRIPES_DEFAULTS.height"
+            @input="setStyle('stripesHeight', Number(($event.target as HTMLInputElement).value))"
+          />
+        </div>
+        <div>
+          <label class="field-label" for="cz-st-w">Grosor de las rayas: {{ L.style.stripesWidth ?? STRIPES_DEFAULTS.width }} px</label>
+          <input
+            id="cz-st-w" type="range" min="6" max="120" step="2" class="range mt-1.5"
+            :value="L.style.stripesWidth ?? STRIPES_DEFAULTS.width"
+            @input="setStyle('stripesWidth', Number(($event.target as HTMLInputElement).value))"
+          />
+        </div>
+        <div v-for="i in [0, 1, 2]" :key="i">
+          <p class="field-label mb-1.5">Color de la raya {{ i + 1 }}</p>
+          <ColorSwatches :model-value="L.style.stripesColors?.[i] ?? undefined" @update:model-value="(v) => setStripeColor(i, v)" />
+        </div>
+        <button
+          v-if="hasStripeChanges"
+          type="button" class="reset-link"
+          @click="['stripesOpacity', 'stripesHeight', 'stripesWidth', 'stripesColors'].forEach((k) => setStyle(k as keyof StyleOverrides, undefined))"
+        >
+          Volver a la franja de la plantilla
+        </button>
+      </div>
+      <p v-else class="mt-2 text-xs text-zinc-500">Haz clic en la franja de la página (o aquí) para cambiar colores, alto e intensidad.</p>
+    </section>
+
     <!-- Logo -->
     <details class="panel" open>
       <summary class="panel-title">Logo</summary>
@@ -226,6 +276,7 @@ import {
   DESIGN_TEMPLATES,
   LAYOUT_ELEMENTS,
   PATTERN_STYLES,
+  STRIPES_DEFAULTS,
   defaultLayout,
   effectiveTemplate,
   fontName,
@@ -314,6 +365,17 @@ function setStyle<K extends keyof StyleOverrides>(key: K, value: StyleOverrides[
   if (value === undefined) delete next[key]
   else next[key] = value
   L.value.style = next
+}
+
+const hasStripeChanges = computed(() => {
+  const s = L.value.style
+  return s.stripesOpacity !== undefined || s.stripesHeight !== undefined || s.stripesWidth !== undefined || !!s.stripesColors
+})
+
+function setStripeColor(i: number, value: string | undefined) {
+  const colors = [0, 1, 2].map((j) => L.value.style.stripesColors?.[j] ?? null)
+  colors[i] = value ?? null
+  setStyle('stripesColors', colors.some(Boolean) ? colors : undefined)
 }
 
 function elStyle(id: string): ElementStyle {
@@ -415,6 +477,9 @@ watch(selectedEl, async (id) => {
   font-size: 0.875rem;
   font-weight: 700;
   color: #fff;
+}
+.panel.is-selected {
+  box-shadow: inset 0 0 0 2px rgb(var(--brand-primary));
 }
 .panel-title::-webkit-details-marker {
   display: none;

@@ -50,6 +50,7 @@ export default defineEventHandler(async (event) => {
     fill: num('fill'),
     outro: str('outro') !== 'false',
     rewind: str('rewind') !== 'false',
-    track: str('track') !== 'false'
+    track: str('track') !== 'false',
+    poses: str('poses')
   })
 })

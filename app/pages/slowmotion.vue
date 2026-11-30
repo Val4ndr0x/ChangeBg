@@ -23,11 +23,18 @@
         >
           <video v-if="sourceUrl" :src="sourceUrl" class="h-full w-full object-cover" muted loop autoplay playsinline />
           <span v-else class="px-6 text-center text-sm text-zinc-400">
-            Toca o arrastra el video aquí<br><span class="text-xs text-zinc-600">MP4, MOV, WebM · hasta 2 GB · se usan los primeros 6 s</span>
+            Toca o arrastra el video aquí<br><span class="text-xs text-zinc-600">MP4, MOV, WebM · hasta 2 GB · se eligen las mejores poses de los primeros 26 s</span>
           </span>
           <input type="file" accept="video/*" class="sr-only" :disabled="busy" @change="onPick">
         </label>
         <p v-if="file" class="truncate text-sm text-zinc-400">{{ file.name }} · {{ (file.size / 1024 / 1024).toFixed(1) }} MB</p>
+        <p v-if="file && track" class="text-xs text-zinc-500" role="status">
+          <template v-if="poseState === 'running'">Detectando poses (MediaPipe)… {{ Math.round(poseProgress * 100) }}%</template>
+          <template v-else-if="poseState === 'done' && poses">
+            Poses buenas (cuerpo entero, de frente y erguida) en {{ fullShare }}% del video · las feas pasan más rápido<template v-if="fullShare < 15"> · conviene una toma más abierta</template>
+          </template>
+          <template v-else-if="poseState === 'failed'">El navegador no pudo leer el video para detectar poses; se usará la detección del servidor.</template>
+        </p>
       </section>
 
       <!-- Ajustes y resultado -->
@@ -92,7 +99,7 @@
             <div class="h-full rounded-full bg-red-500 transition-[width] duration-500" :style="{ width: `${Math.round(progress * 100)}%` }" />
           </div>
           <p class="text-sm text-zinc-400">
-            {{ phase === 'uploading' ? 'Subiendo video…' : phase === 'queued' ? 'En cola…' : note ? note : `Generando ${Math.round(progress * 100)}% · puede tardar un par de minutos` }}
+            {{ phase === 'poses' ? `Detectando poses… ${Math.round(poseProgress * 100)}%` : phase === 'uploading' ? 'Subiendo video…' : phase === 'queued' ? 'En cola…' : note ? note : `Generando ${Math.round(progress * 100)}% · puede tardar un par de minutos` }}
           </p>
         </div>
 
@@ -111,6 +118,8 @@
 </template>
 
 <script setup lang="ts">
+import { analyzePoses, type PoseTrack } from '~/composables/usePoseAnalyzer'
+
 useHead({
   title: 'LONC · Slow Motion',
   htmlAttrs: { style: 'background-color:#000' },
@@ -155,7 +164,47 @@ const audioEl = ref<HTMLAudioElement | null>(null)
 const fmt = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`
 const seek = () => { if (audioEl.value) audioEl.value.currentTime = musicStart.value }
 watch(music, () => { musicStart.value = 0; musicLen.value = 0 })
-const phase = ref<'idle' | 'uploading' | 'queued' | 'processing'>('idle')
+const phase = ref<'idle' | 'poses' | 'uploading' | 'queued' | 'processing'>('idle')
+
+// Poses con MediaPipe: se detectan en cuanto se elige el video.
+const poses = ref<PoseTrack | null>(null)
+const poseState = ref<'idle' | 'running' | 'done' | 'failed'>('idle')
+const poseProgress = ref(0)
+let poseTask: Promise<void> | null = null
+let poseAbort: AbortController | null = null
+const fullShare = computed(() => {
+  const s = poses.value?.samples ?? []
+  return s.length ? Math.round((100 * s.filter((x) => x.full && x.facing && x.upright).length) / s.length) : 0
+})
+function runPoses() {
+  const f = file.value
+  if (!f || !track.value || poseState.value !== 'idle') return
+  poseAbort?.abort()
+  const ctrl = new AbortController()
+  poseAbort = ctrl
+  poseState.value = 'running'
+  poseProgress.value = 0
+  poseTask = analyzePoses(f, (p) => { if (!ctrl.signal.aborted) poseProgress.value = p }, ctrl.signal)
+    .then((t) => {
+      if (ctrl.signal.aborted) return
+      poses.value = t
+      poseState.value = 'done'
+    })
+    .catch((err) => {
+      if (ctrl.signal.aborted) return
+      console.warn('[SlowMo] MediaPipe no pudo analizar el video:', err)
+      poseState.value = 'failed'
+    })
+}
+function resetPoses() {
+  poseAbort?.abort()
+  poseAbort = null
+  poseTask = null
+  poses.value = null
+  poseState.value = 'idle'
+  poseProgress.value = 0
+}
+watch(track, (on) => { if (on) runPoses() })
 const progress = ref(0)
 const error = ref<string | null>(null)
 const resultUrl = ref<string | null>(null)
@@ -167,7 +216,10 @@ async function loadMusic() {
   try { musicList.value = (await $fetch<{ files: string[] }>('/api/slowmo/music')).files } catch {}
 }
 onMounted(() => { loadMusic(); loadOutro() })
-onBeforeUnmount(() => sourceUrl.value && URL.revokeObjectURL(sourceUrl.value))
+onBeforeUnmount(() => {
+  poseAbort?.abort()
+  if (sourceUrl.value) URL.revokeObjectURL(sourceUrl.value)
+})
 
 function setFile(f?: File | null) {
   if (!f) return
@@ -176,6 +228,8 @@ function setFile(f?: File | null) {
   sourceUrl.value = URL.createObjectURL(f)
   resultUrl.value = null
   error.value = null
+  resetPoses()
+  runPoses()
 }
 const onPick = (e: Event) => setFile((e.target as HTMLInputElement).files?.[0])
 function onDrop(e: DragEvent) {
@@ -204,8 +258,21 @@ async function start() {
   error.value = null
   resultUrl.value = null
   progress.value = 0
-  phase.value = 'uploading'
   try {
+    let posesId: string | undefined
+    if (track.value) {
+      runPoses()
+      if (poseState.value === 'running') {
+        phase.value = 'poses'
+        await poseTask
+      }
+      if (poses.value) {
+        try {
+          posesId = (await $fetch<{ id: string }>('/api/slowmo/poses', { method: 'POST', body: poses.value })).id
+        } catch {} // sin poses, el servidor usa su propia detección
+      }
+    }
+    phase.value = 'uploading'
     const params = new URLSearchParams({
       ext: file.value.name.match(/\.[^.]+$/)?.[0] ?? '.mp4',
       zoom: String(zoom.value),
@@ -214,6 +281,7 @@ async function start() {
       track: String(track.value),
       fill: String(fill.value)
     })
+    if (posesId) params.set('poses', posesId)
     if (music.value) {
       params.set('music', music.value)
       params.set('musicStart', String(musicStart.value))

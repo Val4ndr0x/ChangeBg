@@ -3,7 +3,7 @@ import { promisify } from 'node:util'
 import { randomUUID } from 'node:crypto'
 import fs from 'node:fs/promises'
 import path from 'node:path'
-import { analyzeSubject, type Subject } from './SubjectAnalyzer'
+import { analyzeSubject, subjectFromPoses, type PoseTrack, type Subject } from './SubjectAnalyzer'
 
 const execFileAsync = promisify(execFile)
 
@@ -44,6 +44,8 @@ export interface SlowMoOptions {
   musicStart?: number
   /** Multiplicador del acercamiento (0 = sin zoom). */
   zoom?: number
+  /** Id de las poses detectadas con MediaPipe en el navegador (ver savePoses). */
+  poses?: string
 }
 
 export type JobStatus = 'queued' | 'processing' | 'done' | 'error'
@@ -95,8 +97,9 @@ async function probe(file: string): Promise<Probe> {
 }
 
 // ---------------------------------------------------------------------------
-// Ritmo: como en las referencias, la velocidad alterna entre tramos rápidos y
-// lentos en ciclos de 4 tiempos de la música (el cambio cae sobre el beat).
+// Ritmo: cámara lenta en las poses buenas; solo se acelera (con suavidad) para pasar
+// por las poses feas (cuerpo cortado, de espaldas, agachada o en plena transición).
+// La música marca, cada 4 tiempos, dónde caen las repeticiones de la escena.
 // ---------------------------------------------------------------------------
 
 export interface Beat {
@@ -108,8 +111,15 @@ export interface Beat {
 
 const BEATS_PER_CYCLE = 4
 const FALLBACK_CYCLE_S = 1.9
-/** Relación velocidad lenta / rápida (las referencias mueven ~5x más rápido en los golpes). */
-const SLOW_RATIO = 0.2
+/** Velocidad de cámara lenta en las poses buenas (0.3 = 3.3 veces más lento que el original). */
+const SLOW_SPEED = 0.3
+/** Sobre las poses feas se va hasta FAST_MULT veces más rápido (0.3 × 3.3 ≈ velocidad normal). */
+const FAST_MULT = 3.3
+/** Cuánto puede cambiar el multiplicador cada GRID s de salida: rampa de ~0.6 s, sin tirones. */
+const SPEED_RAMP = 0.4
+/** "Pose buena" (0–1, ver Subject.nice) a partir de la cual ya no se acelera, y por debajo de la cual se va a fondo. */
+const NICE_OK = 0.65
+const NICE_BAD = 0.3
 const MIN_SPEED = 1 / MAX_SLOWDOWN
 const MAX_SOURCE_CAP = 20
 /** Segundos del video que se analizan (ver SubjectAnalyzer). */
@@ -178,7 +188,7 @@ export interface Run {
 export interface TrackPoint {
   tau: number
   src: number
-  /** 1 = tramo lento del ritmo, 0 = tramo rápido. */
+  /** 1 = cámara lenta, 0 = acelerado (pose fea) o rebobinado. */
   slow: number
 }
 
@@ -196,31 +206,26 @@ export interface RhythmPlan {
   minSpeed: number
 }
 
-/** Cada cuántos ciclos se repite la escena, y cuántos segundos de original se retroceden. */
-const REPLAY_EVERY_CYCLES = 1
+/**
+ * Cada cuántos ciclos se repite la escena y cuánto se retrocede: a lo sumo REPLAY_BACK_S y
+ * nunca más de la mitad de lo avanzado desde el último salto (en cámara lenta se avanza
+ * poco, y retroceder más haría repetir lo mismo una y otra vez).
+ */
+const REPLAY_EVERY_CYCLES = 2
 const REPLAY_BACK_S = 0.9
+const REPLAY_BACK_SHARE = 0.5
 /** Lo que dura el rewind (s de salida): rebobina rápido los REPLAY_BACK_S y vuelve a avanzar. */
 const REWIND_S = 0.35
 const REPLAY_FREE_START_S = 1.5
 const REPLAY_FREE_END_S = 1.5
-/** Una repetición solo se hace si el tramo repetido se ve bien (cuerpo completo). */
+/** Una repetición solo se hace si el tramo repetido es una pose buena. */
 const MIN_REPLAY_QUALITY = 0.55
-/** Los tramos malos (sin persona o mal encuadrados) pasan más rápido. */
-const BAD_BOOST = 2.4
 
 export function planRhythm(srcSeconds: number, beat?: Beat, replays = true, target = TARGET_SECONDS, rewind = true, ctx: PlanContext = { offset: 0 }): RhythmPlan {
   const len = Math.min(srcSeconds, MAX_SOURCE_CAP)
   const { offset, subject } = ctx
   const cycle = beat ? beat.period * BEATS_PER_CYCLE : FALLBACK_CYCLE_S
   const phase = beat ? beat.phase : 0
-  const sstep = (x: number) => { const c = Math.min(1, Math.max(0, x)); return c * c * (3 - 2 * c) }
-  const ramp = 0.12
-  // Forma de 0 (lento) a 1 (rápido); el tramo rápido arranca sobre el beat.
-  const shape = (tau: number) => {
-    const p = (((tau - phase) / cycle) % 1 + 1) % 1
-    return p < 0.5 ? sstep(p / ramp) : sstep(1 - (p - 0.5) / ramp)
-  }
-  const u = (tau: number) => SLOW_RATIO + (1 - SLOW_RATIO) * shape(tau)
 
   // Instantes de salida en que la escena salta atrás (sobre el beat de inicio de ciclo).
   const cuts: number[] = []
@@ -240,11 +245,18 @@ export function planRhythm(srcSeconds: number, beat?: Beat, replays = true, targ
     let nextCut = 0
     let cutCount = 0
     let run: R = { from: 0, to: 0, outStart: 0, steps: [], reverse: false, punch: false }
+    // Multiplicador de velocidad: 1 en poses buenas, hasta FAST_MULT en las feas.
+    const wanted = (src: number) => {
+      if (!subject) return 1
+      const ugly = Math.min(1, Math.max(0, (NICE_OK - subject.nice(offset + src)) / (NICE_OK - NICE_BAD)))
+      return 1 + (FAST_MULT - 1) * ugly
+    }
+    let mult = wanted(0)
     while (tau < target - 1e-6 && s < len - 1e-6) {
       if (nextCut < cuts.length && tau >= cuts[nextCut]! - 1e-6) {
         nextCut++
-        const back = Math.max(0, s - REPLAY_BACK_S)
-        if (s - back > 0.2 && (!subject || subject.goodBetween(offset + back, offset + s) >= MIN_REPLAY_QUALITY)) {
+        const back = Math.max(0, s - Math.min(REPLAY_BACK_S, REPLAY_BACK_SHARE * (s - run.from)))
+        if (s - back > 0.2 && (!subject || subject.niceBetween(offset + back, offset + s) >= MIN_REPLAY_QUALITY)) {
           run.to = s
           runs.push(run)
           // Cada segundo corte rebobina (hacia atrás, rápido) antes de repetir la escena.
@@ -255,14 +267,15 @@ export function planRhythm(srcSeconds: number, beat?: Beat, replays = true, targ
             tau += REWIND_S
           }
           s = back
+          mult = wanted(s)
           run = { from: s, to: s, outStart: tau, steps: [], reverse: false, punch: !doRewind }
         }
       }
-      const boost = subject && subject.good(offset + s) < 0.2 ? BAD_BOOST : 1
-      const full = k * u(tau + GRID / 2) * GRID * boost
+      mult += Math.max(-SPEED_RAMP, Math.min(SPEED_RAMP, wanted(s + k * mult * GRID / 2) - mult))
+      const full = k * mult * GRID
       const frac = Math.min(1, (len - s) / full, (target - tau) / GRID)
       run.steps.push({ a: s, b: s + full * frac, dt: GRID * frac })
-      track.push({ tau: tau + (GRID * frac) / 2, src: offset + s + (full * frac) / 2, slow: 1 - shape(tau + GRID / 2) })
+      track.push({ tau: tau + (GRID * frac) / 2, src: offset + s + (full * frac) / 2, slow: 1 - (mult - 1) / (FAST_MULT - 1) })
       s += full * frac
       tau += GRID * frac
     }
@@ -271,7 +284,8 @@ export function planRhythm(srcSeconds: number, beat?: Beat, replays = true, targ
     return { runs, s, tau, track }
   }
 
-  // Busca el mayor ritmo k con el que el original dura los 10 s completos (si se agota antes, k es muy alto).
+  // Velocidad lenta k: la mayor con la que el original alcanza los 10 s, sin pasar de
+  // SLOW_SPEED ni bajar de MIN_SPEED (un clip muy corto dura menos de 10 s).
   let lo = 0.02
   let hi = 20
   for (let i = 0; i < 40; i++) {
@@ -279,8 +293,7 @@ export function planRhythm(srcSeconds: number, beat?: Beat, replays = true, targ
     if (simulate(mid).tau >= target - 1e-6) lo = mid
     else hi = mid
   }
-  let k = lo
-  if (k * SLOW_RATIO < MIN_SPEED) k = MIN_SPEED / SLOW_RATIO // clip corto: dura menos de 10 s
+  const k = Math.max(MIN_SPEED, Math.min(SLOW_SPEED, lo))
   const sim = simulate(k)
 
   const f = (x: number) => x.toFixed(5)
@@ -294,15 +307,161 @@ export function planRhythm(srcSeconds: number, beat?: Beat, replays = true, targ
     const expr = r.reverse ? `${f(r.steps[0]!.dt / (r.to - r.from))}*PTS` : `(${terms.join('+')})/TB`
     return { from: r.from + offset, to: r.to + offset, outStart: r.outStart, reverse: r.reverse, punch: r.punch, expr }
   })
-  return { runs, track: sim.track, outSeconds: sim.tau, minSpeed: k * SLOW_RATIO }
+  return { runs, track: sim.track, outSeconds: sim.tau, minSpeed: k }
 }
 
-/** Qué tan bien cae el plan: lo lento sobre poses/movimiento con cuerpo completo, y poco tiempo en tomas malas. */
+// ---------------------------------------------------------------------------
+// Montaje de poses: en vez de un solo tramo (a 0.3x, 10 s de salida son solo ~3 s del
+// original), se eligen varias poses buenas repartidas por el video. Cada una dura un
+// ciclo de 4 tiempos de la música en cámara lenta, y se pasa a la siguiente con un
+// corte sobre el beat (con golpe de zoom), sin mostrar lo que hay entre medio.
+// ---------------------------------------------------------------------------
+
+/** Duración (s de salida) de cada pose: un ciclo de la música, llevado a este rango. */
+const SLOT_MIN_S = 1.6
+const SLOT_MAX_S = 3.2
+const SLOT_FALLBACK_S = 2.2
+const MAX_POSES = 6
+/** Separación mínima (s del original) entre poses, para que sean poses distintas. */
+const POSE_GAPS_S = [1.2, 0.6, 0.3]
+const PICK_STEP = 0.125
+
+/** Duración de cada pose en la salida, con los cortes sobre el inicio de cada ciclo. */
+function poseSlots(target: number, beat?: Beat): number[] {
+  let cycle = beat ? beat.period * BEATS_PER_CYCLE : SLOT_FALLBACK_S
+  while (cycle < SLOT_MIN_S) cycle *= 2
+  while (cycle > SLOT_MAX_S) cycle /= 2
+  const phase = beat ? ((beat.phase % cycle) + cycle) % cycle : 0
+  const cuts: number[] = []
+  for (let t = phase; t < target - 1e-6; t += cycle) if (t > 1e-6) cuts.push(t)
+  // Ni la primera ni la última pose pueden quedar demasiado cortas.
+  if (cuts.length && cuts[0]! < SLOT_MIN_S * 0.6) cuts.shift()
+  if (cuts.length && target - cuts[cuts.length - 1]! < SLOT_MIN_S * 0.6) cuts.pop()
+  while (cuts.length + 1 > MAX_POSES) cuts.pop()
+  const edges = [0, ...cuts, target]
+  return edges.slice(1).map((e, i) => e - edges[i]!)
+}
+
+/** Peso del movimiento al elegir poses: las quietas se ven como foto y no lucen en cámara lenta. */
+const MOVE_WEIGHT = 0.9
+
+/** Qué tan buena es una ventana del original como pose del montaje. */
+function windowScore(subject: Subject, a: number, b: number): number {
+  let sum = 0
+  let min = 1
+  let move = 0
+  let n = 0
+  for (let t = a; t <= b + 1e-6; t += PICK_STEP / 2) {
+    const v = subject.nice(t)
+    sum += v
+    min = Math.min(min, v)
+    move += subject.move(t)
+    n++
+  }
+  // Toda la ventana debe ser buena, y mejor si se mueve (giro, pelo, brazos).
+  return sum / n - 0.8 * Math.max(0, NICE_OK - min) + MOVE_WEIGHT * (move / n)
+}
+
+/** Elige el inicio de cada ventana (en orden, sin encimarse) maximizando la suma de puntajes. */
+function pickWindows(subject: Subject | undefined, len: number, widths: number[], gap: number): number[] | undefined {
+  const n = widths.length
+  const need = widths.reduce((a, b) => a + b, 0) + gap * (n - 1)
+  if (need > len + 1e-6) return undefined
+  if (!subject) {
+    // Sin detección: poses repartidas a lo largo del video.
+    const free = (len - need) / Math.max(1, n - 1)
+    const starts: number[] = []
+    let s = n === 1 ? (len - widths[0]!) / 2 : 0
+    for (let i = 0; i < n; i++) { starts.push(s); s += widths[i]! + gap + free }
+    return starts
+  }
+  const T = Math.floor(len / PICK_STEP) + 1
+  const best: number[][] = []
+  const from: number[][] = []
+  for (let i = 0; i < n; i++) {
+    best.push(new Array(T).fill(-Infinity))
+    from.push(new Array(T).fill(-1))
+    // Mejor resultado previo terminando a tiempo para empezar en t (máximo acumulado).
+    let runMax = -Infinity
+    let runArg = -1
+    let j = 0
+    for (let t = 0; t < T; t++) {
+      const start = t * PICK_STEP
+      if (start + widths[i]! > len + 1e-6) break
+      if (i > 0) {
+        while (j < T && j * PICK_STEP + widths[i - 1]! + gap <= start + 1e-6) {
+          if (best[i - 1]![j]! > runMax) { runMax = best[i - 1]![j]!; runArg = j }
+          j++
+        }
+        if (runArg < 0) continue
+      }
+      best[i]![t] = (i > 0 ? runMax : 0) + windowScore(subject, start, start + widths[i]!)
+      from[i]![t] = runArg
+    }
+  }
+  let t = -1
+  for (let k = 0; k < T; k++) if (best[n - 1]![k]! > (t < 0 ? -Infinity : best[n - 1]![t]!)) t = k
+  if (t < 0 || !Number.isFinite(best[n - 1]![t]!)) return undefined
+  const starts = new Array<number>(n)
+  for (let i = n - 1; i >= 0; i--) { starts[i] = t * PICK_STEP; t = from[i]![t]! }
+  return starts
+}
+
+/**
+ * Plan de montaje: varias poses buenas del video, en orden, cada una en cámara lenta.
+ * Devuelve undefined si el video es demasiado corto para más de una pose.
+ */
+export function planHighlights(srcSeconds: number, beat: Beat | undefined, target: number, rewind: boolean, subject?: Subject): RhythmPlan | undefined {
+  const len = Math.min(srcSeconds, subject ? subject.seconds : MAX_SOURCE_CAP, MAX_ANALYZE)
+  const slots = poseSlots(target, beat)
+  // Rebobinado al final de la segunda pose (como en las referencias), si hay suficientes.
+  const rewindAt = rewind && slots.length >= 3 ? 1 : -1
+  const fwd = (i: number) => slots[i]! - (i === rewindAt ? REWIND_S : 0)
+
+  let starts: number[] | undefined
+  while (slots.length >= 2 && !starts) {
+    const widths = slots.map((_, i) => fwd(i) * SLOW_SPEED)
+    for (const gap of POSE_GAPS_S) {
+      starts = pickWindows(subject, len, widths, gap)
+      if (starts) break
+    }
+    if (!starts) {
+      // No caben: una pose menos (la última se une a la anterior).
+      const last = slots.pop()!
+      slots[slots.length - 1]! += last
+    }
+  }
+  if (!starts || slots.length < 2) return undefined
+
+  const f = (x: number) => x.toFixed(5)
+  const runs: Run[] = []
+  const track: TrackPoint[] = []
+  let tau = 0
+  slots.forEach((_, i) => {
+    const dur = fwd(i)
+    const w = dur * SLOW_SPEED
+    const a = starts![i]!
+    // Velocidad constante; clip evita que el sobrante del recorte alargue el tramo.
+    runs.push({ from: a, to: a + w, outStart: tau, reverse: false, punch: i > 0, expr: `(${f(dur / w)}*clip(PTS*TB\\,0\\,${f(w)}))/TB` })
+    const steps = Math.max(1, Math.round(dur / GRID))
+    for (let j = 0; j < steps; j++) track.push({ tau: tau + ((j + 0.5) * dur) / steps, src: a + ((j + 0.5) * w) / steps, slow: 1 })
+    tau += dur
+    if (i === rewindAt) {
+      runs.push({ from: a, to: a + w, outStart: tau, reverse: true, punch: true, expr: `${f(REWIND_S / w)}*PTS` })
+      for (let j = 0; j < 4; j++) track.push({ tau: tau + (REWIND_S * (j + 0.5)) / 4, src: a + w - (w * (j + 0.5)) / 4, slow: 0 })
+      tau += REWIND_S
+    }
+  })
+  return { runs, track, outSeconds: tau, minSpeed: SLOW_SPEED }
+}
+
+/** Qué tan bien cae el plan: mucho tiempo en cámara lenta sobre poses buenas y poco en tomas malas. */
 export function scorePlan(plan: RhythmPlan, subject: Subject): number {
   let score = 0
   for (const pt of plan.track) {
     const good = subject.good(pt.src)
-    score += 0.35 * good + pt.slow * good * (0.8 + 1.4 * subject.action(pt.src)) - 0.8 * (1 - good)
+    const nice = subject.nice(pt.src)
+    score += 0.35 * good + pt.slow * (1.6 * nice - 0.6) - 0.8 * (1 - good)
   }
   return score
 }
@@ -331,20 +490,27 @@ function trackExpr(plan: RhythmPlan, subject: Subject, fill: number) {
   const cy: number[] = []
   const cap: number[] = []
   const fit: number[] = []
+  const top: number[] = []
+  const bottom: number[] = []
   let j = 0
   for (let i = 0; i < n; i++) {
     const tau = i * TRACK_STEP
     while (j < plan.track.length - 1 && Math.abs(plan.track[j + 1]!.tau - tau) <= Math.abs(plan.track[j]!.tau - tau)) j++
     const fr = subject.frame(plan.track[j]?.src ?? 0)
-    cx.push(fr.cx); cy.push(fr.cy); cap.push(fr.zoomCap)
+    cx.push(fr.cx); cy.push(fr.cy); cap.push(fr.zoomCap); top.push(fr.top); bottom.push(fr.bottom)
     fit.push(fr.present ? Math.min(MAX_FIT_ZOOM, Math.max(1, fill / fr.h)) : 1)
   }
-  // El zoom cambia con suavidad (media de ±0.4 s) para que no se sienta a tirones.
+  // El zoom cambia con suavidad (media de ±0.4 s) para que no se sienta a tirones;
+  // el tope de zoom toma el mínimo cercano, para no cortar a la persona en ningún momento.
   const avg = (a: number[]) => a.map((_, i) => {
     const w = a.slice(Math.max(0, i - 2), i + 3)
     return w.reduce((x, y) => x + y, 0) / w.length
   })
-  return { cx: piecewise(cx), cy: piecewise(cy), cap: piecewise(avg(cap)), fit: piecewise(avg(fit)) }
+  const minNear = (a: number[]) => a.map((_, i) => Math.min(...a.slice(Math.max(0, i - 1), i + 2)))
+  return {
+    cx: piecewise(cx), cy: piecewise(cy), cap: piecewise(minNear(cap)), fit: piecewise(avg(fit)),
+    top: piecewise(top), bottom: piecewise(bottom)
+  }
 }
 
 function buildArgs(input: string, output: string, p: Probe, opts: SlowMoOptions, plan: RhythmPlan, musicPath?: string, outro = false, subject?: Subject) {
@@ -364,8 +530,10 @@ function buildArgs(input: string, output: string, p: Probe, opts: SlowMoOptions,
   const fill = Math.max(0.4, Math.min(0.9, opts.fill ?? FILL))
   const tr = subject ? trackExpr(plan, subject, fill) : undefined
   const z = tr ? `min((${tr.fit})*${zd}\\,${tr.cap})` : zd
+  // Vertical: centrado en la persona, pero sin cortar los pies y, sobre todo, nunca la cabeza
+  // (si no cabe entera, se prioriza la cabeza).
   const crop = tr
-    ? `crop=${OUT_W}:${OUT_H}:x='clip((${tr.cx})*iw-${OUT_W}/2\\,0\\,iw-${OUT_W})':y='clip((${tr.cy})*ih-${OUT_H}/2\\,0\\,ih-${OUT_H})'`
+    ? `crop=${OUT_W}:${OUT_H}:x='clip((${tr.cx})*iw-${OUT_W}/2\\,0\\,iw-${OUT_W})':y='clip(min(max((${tr.cy})*ih-${OUT_H}/2\\,(${tr.bottom})*ih-${OUT_H})\\,(${tr.top})*ih)\\,0\\,ih-${OUT_H})'`
     : `crop=${OUT_W}:${OUT_H}`
 
   const args = ['-y', '-v', 'error', '-nostats', '-progress', 'pipe:1']
@@ -432,6 +600,28 @@ export async function reserveUpload(ext: string): Promise<{ id: string, file: st
   return { id, file: path.join(WORK_DIR, `${id}-in${ext}`) }
 }
 
+const POSES_ID = /^[0-9a-f-]{36}$/
+
+/** Guarda las poses que detectó el navegador hasta que llegue el video; devuelve su id. */
+export async function savePoses(track: PoseTrack): Promise<string> {
+  await fs.mkdir(WORK_DIR, { recursive: true })
+  const id = randomUUID()
+  await fs.writeFile(path.join(WORK_DIR, `${id}-poses.json`), JSON.stringify(track))
+  return id
+}
+
+async function loadPoses(id: string): Promise<Subject | undefined> {
+  if (!POSES_ID.test(id)) return undefined
+  const file = path.join(WORK_DIR, `${id}-poses.json`)
+  try {
+    return subjectFromPoses(JSON.parse(await fs.readFile(file, 'utf8')))
+  } catch {
+    return undefined
+  } finally {
+    await fs.unlink(file).catch(() => {})
+  }
+}
+
 export function startJob(id: string, input: string, opts: SlowMoOptions): SlowMoJob {
   const job: SlowMoJob = { id, status: 'queued', progress: 0 }
   jobs.set(id, job)
@@ -458,17 +648,28 @@ async function process(job: SlowMoJob, input: string, opts: SlowMoOptions): Prom
     const outro = opts.outro !== false && await fs.access(OUTRO_CARD).then(() => true, () => false)
 
     // Detecta a la persona para elegir el mejor tramo, repetir solo tomas buenas y encuadrarla.
-    job.message = 'Analizando poses y tomas…'
-    const subject = opts.track === false ? undefined : await analyzeSubject(input, p.duration)
-    job.message = undefined
+    // Primero las poses de MediaPipe (cuerpo entero); si no llegaron, MODNet en el servidor.
+    let subject: Subject | undefined
+    if (opts.track !== false) {
+      subject = opts.poses ? await loadPoses(opts.poses) : undefined
+      if (!subject) {
+        job.message = 'Analizando poses y tomas…'
+        subject = await analyzeSubject(input, p.duration)
+        job.message = undefined
+      }
+    }
     const target = outro ? TARGET_SECONDS - OUTRO_S : TARGET_SECONDS
-    const maxOffset = subject ? Math.max(0, Math.min(6, p.duration - 3, MAX_ANALYZE - 2)) : 0
-    let plan: RhythmPlan | undefined
-    let bestScore = -Infinity
-    for (let off = 0; off <= maxOffset + 1e-6; off += 0.25) {
-      const cand = planRhythm(p.duration - off, beat, true, target, opts.rewind !== false, { offset: off, subject })
-      const sc = subject ? scorePlan(cand, subject) : 0
-      if (!plan || sc > bestScore + 1e-6) { plan = cand; bestScore = sc }
+    // Montaje: varias poses buenas de todo el video, cada una en cámara lenta.
+    let plan = planHighlights(p.duration, beat, target, opts.rewind !== false, subject)
+    if (!plan) {
+      // Video muy corto para varias poses: un solo tramo continuo, el mejor.
+      const maxOffset = subject ? Math.max(0, Math.min(p.duration - 2, subject.seconds - 2, MAX_ANALYZE - 2)) : 0
+      let bestScore = -Infinity
+      for (let off = 0; off <= maxOffset + 1e-6; off += 0.25) {
+        const cand = planRhythm(p.duration - off, beat, true, target, opts.rewind !== false, { offset: off, subject })
+        const sc = subject ? scorePlan(cand, subject) : 0
+        if (!plan || sc > bestScore + 1e-6) { plan = cand; bestScore = sc }
+      }
     }
     const { args, outSeconds } = buildArgs(input, output, p, opts, plan!, musicPath, outro, subject)
     try {

@@ -102,6 +102,13 @@ function sanitizeLayout(raw: any): LayoutConfig {
   for (const k of ['blobs', 'stripes', 'sparkles'] as const) {
     if (typeof st[k] === 'boolean') layout.style[k] = st[k]
   }
+  if (typeof st.stripesOpacity === 'number') layout.style.stripesOpacity = clamp(st.stripesOpacity, 0.05, 1)
+  if (typeof st.stripesHeight === 'number') layout.style.stripesHeight = Math.round(clamp(st.stripesHeight, 24, 480)!)
+  if (typeof st.stripesWidth === 'number') layout.style.stripesWidth = Math.round(clamp(st.stripesWidth, 6, 120)!)
+  if (Array.isArray(st.stripesColors)) {
+    const colors = [0, 1, 2].map((i) => (isValidTextColor(st.stripesColors[i]) ? st.stripesColors[i] : null))
+    if (colors.some(Boolean)) layout.style.stripesColors = colors
+  }
   return layout
 }
 

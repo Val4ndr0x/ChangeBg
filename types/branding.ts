@@ -438,7 +438,21 @@ export interface StyleOverrides {
   blobs?: boolean
   stripes?: boolean
   sparkles?: boolean
+  /** Franja de colores de la portada: intensidad (0.05–1), alto en px y grosor de cada raya en px. */
+  stripesOpacity?: number
+  stripesHeight?: number
+  stripesWidth?: number
+  /** Color de cada una de las 3 rayas (hex o color del tema); null = el del tema. */
+  stripesColors?: (string | null)[]
 }
+
+/** Valores de la franja de colores cuando el evento no los cambia. */
+export const STRIPES_DEFAULTS = {
+  opacity: 0.2,
+  height: 96,
+  width: 26,
+  colors: ['primary', 'secondary', 'accent']
+} as const
 
 export interface LayoutConfig {
   elements: Record<string, ElementStyle>

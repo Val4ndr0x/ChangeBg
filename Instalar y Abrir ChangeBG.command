@@ -60,7 +60,7 @@ echo "Instalando dependencias del proyecto (puede tardar unos minutos la primera
 npm install || fail "Fallo 'npm install'. Si el error menciona compilacion, ejecuta en Terminal: xcode-select --install"
 
 # 4) Modelos de IA (recorte de persona / deteccion de rostro)
-if [ ! -s "server/models/birefnet.onnx" ] || [ ! -s "server/models/face_detection_yunet.onnx" ] || [ ! -s "server/models/modnet.onnx" ]; then
+if [ ! -s "server/models/birefnet.onnx" ] || [ ! -s "server/models/face_detection_yunet.onnx" ] || [ ! -s "server/models/modnet.onnx" ] || [ ! -s "server/models/pose_landmarker_full.task" ]; then
   echo ""
   echo "Descargando modelos de IA (~250MB, solo la primera vez)..."
   npm run download-model || fail "No se pudieron descargar los modelos de IA. Revisa tu conexion a internet."

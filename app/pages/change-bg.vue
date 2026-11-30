@@ -11,10 +11,10 @@
       <div class="max-w-5xl mx-auto px-4 py-3 flex flex-wrap items-center gap-3">
         <NuxtLink
           v-if="!processor.isProcessing.value"
-          to="/"
+          to="/photobooth"
           class="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-brand-surface/60 text-zinc-300 ring-1 ring-brand-secondary/25 transition hover:text-white"
-          title="Volver a Herramientas"
-          aria-label="Volver a Herramientas"
+          title="Volver a Eventos"
+          aria-label="Volver a Eventos"
         >
           <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7" />
@@ -96,9 +96,18 @@
       </div>
     </header>
 
-    <section class="relative overflow-hidden">
+    <section class="relative overflow-hidden" @click="onHeroClick">
       <div
-        class="absolute inset-x-0 bottom-0 h-24 opacity-20 stripe-energy deco-stripes"
+        ref="stripesEl"
+        class="absolute inset-x-0 bottom-0 stripe-energy deco-stripes"
+        :style="stripesStyle"
+      />
+      <div
+        v-if="branding.customizeMode.value"
+        class="stripes-outline pointer-events-none absolute inset-x-0 bottom-0"
+        :class="{ 'stripes-selected': branding.selectedEl.value === 'stripes' }"
+        :style="{ height: stripesStyle.height }"
+        title="Franja de colores"
       />
       <svg
         class="sparkle deco-sparkle absolute left-[8%] top-14 w-6 h-6 text-brand-primary"
@@ -262,6 +271,7 @@
 
 <script setup lang="ts">
 import type { BackgroundMode, Engine } from '../types/image'
+import { STRIPES_DEFAULTS, textColorCss } from '../../types/branding'
 
 const branding = useBranding()
 await callOnce('branding', branding.load)
@@ -293,9 +303,44 @@ useHead(computed(() => ({
   ]
 })))
 
+// Franja de colores de la portada (se ajusta en Diseño › Personalizar).
+const stripesEl = ref<HTMLElement | null>(null)
+const stripesStyle = computed(() => {
+  const s = layout.value.style
+  const colors = [0, 1, 2].map((i) => textColorCss(s.stripesColors?.[i] ?? STRIPES_DEFAULTS.colors[i]))
+  const off = !branding.template.value.stripes
+  return {
+    height: `${s.stripesHeight ?? STRIPES_DEFAULTS.height}px`,
+    // Apagada: en modo personalizar se deja ver tenue para poder elegirla y volver a encenderla.
+    opacity: off ? 0.06 : (s.stripesOpacity ?? STRIPES_DEFAULTS.opacity),
+    display: off && branding.customizeMode.value ? 'block' : undefined,
+    '--s1': colors[0],
+    '--s2': colors[1],
+    '--s3': colors[2],
+    '--sw': `${s.stripesWidth ?? STRIPES_DEFAULTS.width}px`
+  }
+})
+
+/** La franja está detrás del contenido: se elige si el clic cae sobre ella y no sobre otro bloque. */
+function onHeroClick(e: MouseEvent) {
+  if (!branding.customizeMode.value || !stripesEl.value) return
+  if ((e.target as Element).closest('.el, button, a, input, label')) return
+  const r = stripesEl.value.getBoundingClientRect()
+  if (e.clientY >= r.top && e.clientY <= r.bottom) branding.selectedEl.value = 'stripes'
+}
+
 const processor = useImageProcessor()
 const showFrames = ref(false)
 const showDesign = ref(false)
+
+// Desde la lista de eventos (/photobooth?…): ?diseno=1 abre el panel "Diseño" al entrar.
+const route = useRoute()
+onMounted(() => {
+  if (route.query.diseno === '1') {
+    showDesign.value = true
+    navigateTo({ path: route.path }, { replace: true })
+  }
+})
 
 const backgroundOptions: { value: BackgroundMode }[] = [
   { value: 'original-overlay' }
@@ -315,12 +360,21 @@ function onFileSelected(file: File) {
 .stripe-energy {
   background: repeating-linear-gradient(
     -45deg,
-    rgb(var(--brand-primary)) 0 26px,
-    rgb(var(--brand-secondary)) 26px 52px,
-    rgb(var(--brand-accent)) 52px 78px
+    var(--s1, rgb(var(--brand-primary))) 0 var(--sw, 26px),
+    var(--s2, rgb(var(--brand-secondary))) var(--sw, 26px) calc(var(--sw, 26px) * 2),
+    var(--s3, rgb(var(--brand-accent))) calc(var(--sw, 26px) * 2) calc(var(--sw, 26px) * 3)
   );
   -webkit-mask-image: linear-gradient(to top, rgba(0, 0, 0, 1), rgba(0, 0, 0, 0.15));
   mask-image: linear-gradient(to top, rgba(0, 0, 0, 1), rgba(0, 0, 0, 0.15));
+}
+
+/* Modo personalizar: la franja se marca como los demás bloques elegibles. */
+.stripes-outline {
+  outline: 1.5px dashed rgb(var(--brand-secondary) / 0.6);
+  outline-offset: -4px;
+}
+.stripes-outline.stripes-selected {
+  outline: 2px solid rgb(var(--brand-primary));
 }
 
 @keyframes sparkle-float {

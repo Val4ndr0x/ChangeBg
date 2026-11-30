@@ -20,6 +20,11 @@ const MODELS = [
     name: 'YuNet (detección de rostro)',
     file: 'face_detection_yunet.onnx',
     url: 'https://github.com/opencv/opencv_zoo/raw/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx'
+  },
+  {
+    name: 'MediaPipe Pose (poses de cuerpo entero, Slow Motion)',
+    file: 'pose_landmarker_full.task',
+    url: 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task'
   }
 ]
 
