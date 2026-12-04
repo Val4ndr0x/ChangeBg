@@ -1,0 +1,28 @@
+LONC - Instrucciones para Windows
+=================================
+
+INSTALAR (solo una vez)
+1. Haz doble clic en "Instalar LONC.bat".
+2. Si Windows muestra "Windows protegio su PC", haz clic en
+   "Mas informacion" y luego en "Ejecutar de todas formas".
+3. Si te pide el codigo de acceso, pega el que te dio La Oveja Negra
+   (clic derecho pega el texto) y presiona Enter.
+4. La primera vez tarda bastante (descarga el motor de IA, ~3 GB).
+   Al final se abre sola en el navegador y queda el icono "LONC"
+   en el escritorio.
+
+USAR
+- Abre la app con el icono "LONC" del escritorio.
+- Deja abierta la ventana negra mientras la usas (es el motor de la app).
+  Para cerrar la app, cierra esa ventana.
+
+ACTUALIZACIONES
+- Cada vez que abres la app con el icono, se actualiza sola si hay
+  una version nueva.
+- Si la app esta abierta y sale el aviso "Hay una actualizacion",
+  pulsa "Actualizar ahora": se reinicia sola en unos minutos.
+- Tus plantillas, marcos, musica y videos no se borran al actualizar.
+
+CARPETAS DE VIDEOS (lote automatico)
+- Videos en crudo:  Videos\VideosBase\Slow Motion  y  Videos\VideosBase\Porrismo
+- Videos listos:    Videos\Videos Finales\Slow Motion  y  Videos\Videos Finales\Porrismo
