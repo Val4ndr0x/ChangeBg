@@ -46,4 +46,8 @@ server/porrismo/
 # Motor Python del editor de porrismo: entorno virtual y videos generados
 editor-porrismo/.venv/
 editor-porrismo/salidas/
+editor-porrismo/cierre/
 __pycache__/
+
+# Impresora elegida en este equipo
+server/printing/

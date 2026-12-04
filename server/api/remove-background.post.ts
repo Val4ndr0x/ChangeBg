@@ -6,7 +6,7 @@ import type { BackgroundRemover } from '../services/BackgroundRemover'
 import { Composer } from '../services/Composer'
 import { autoFrameToRatio } from '../utils/framing'
 import { getFrameWindowRatio } from '../utils/frameWindow'
-import { getActiveFramePath } from '../utils/frames'
+import { NO_FRAME_RATIO, parseOrientation, resolveFrameFor } from '../utils/orientation'
 import { ensureOutputDir, generateOutputFilename, getOutputPath, cleanupOldFiles } from '../utils/tempFiles'
 import { ALLOWED_MIME_TYPES, MAX_FILE_SIZE } from '../../types/image'
 import type { ApiResponse, BackgroundMode, Engine } from '../../types/image'
@@ -78,6 +78,7 @@ export default defineEventHandler(async (event): Promise<ApiResponse> => {
 
     const engine: Engine = formData.find((f) => f.name === 'engine')?.data.toString() === 'calidad' ? 'calidad' : 'ligero'
     const backgroundMode = formData.find((f) => f.name === 'mode')?.data.toString() as BackgroundMode | undefined
+    const orientation = parseOrientation(formData.find((f) => f.name === 'orientation')?.data.toString())
 
     const work = exclusive(async () => {
       if (engine === 'calidad') {
@@ -90,8 +91,11 @@ export default defineEventHandler(async (event): Promise<ApiResponse> => {
         }
       }
 
-      const framePath = await getActiveFramePath()
-      const targetRatio = await getFrameWindowRatio(framePath).catch(() => FALLBACK_RATIO)
+      // Marco según el formato elegido en el booth (horizontal / vertical).
+      const { framePath, orientation: finalOrientation } = await resolveFrameFor(orientation)
+      const targetRatio = framePath
+        ? await getFrameWindowRatio(framePath).catch(() => FALLBACK_RATIO)
+        : NO_FRAME_RATIO[finalOrientation]
       const framedFull = await autoFrameToRatio(imageBuffer, targetRatio)
       const framedBuffer = await sharp(framedFull)
         .resize({ height: MAX_INPUT_HEIGHT, withoutEnlargement: true })

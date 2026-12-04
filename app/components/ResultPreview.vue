@@ -52,12 +52,22 @@
         <BrandText k="retakeButton" />
       </button>
     </div>
+
+    <p
+      v-if="printNotice"
+      class="text-sm font-semibold"
+      :class="printNotice.ok ? 'text-brand-primary' : 'text-brand-accent'"
+      role="status"
+    >
+      {{ printNotice.text }}
+    </p>
   </div>
 </template>
 
 <script setup lang="ts">
 defineProps<{
   imageUrl: string
+  printNotice?: { ok: boolean, text: string } | null
 }>()
 
 const { texts: t } = useBranding()

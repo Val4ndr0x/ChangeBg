@@ -25,6 +25,7 @@ IMG_EXT = {".jpg", ".jpeg", ".png", ".webp", ".bmp"}
 FPS_OUT = 30          # fps del video final
 SAMPLE_FPS = 5        # cuántos fotogramas por segundo se analizan
 GAP = 0.4             # separación mínima (s) entre clips elegidos del mismo video
+ENDCARD_MAX_S = 15.0  # un cierre propio en video se corta a esta duración
 
 # Lo que se busca cuando no hay referencias ni descripción.
 DEFAULT_PROMPTS = [
@@ -808,6 +809,10 @@ def render(clips, audio, audio_t0, out_path, size, fade=True, grade=None, darken
                     cmd = [ff, "-y", "-loglevel", "error", "-ss", f"{c['start']:.3f}",
                            "-t", f"{c['src_len']:.3f}", "-i", c["path"], "-filter_complex", fc,
                            "-map", "[out]", "-frames:v", str(c["frames"])] + enc
+                elif c.get("image"):
+                    # imagen fija (cierre con logo): se repite durante todo el plano
+                    cmd = [ff, "-y", "-loglevel", "error", "-loop", "1", "-i", c["path"],
+                           "-frames:v", str(c["frames"]), "-vf", vf + tail] + enc
                 else:
                     speed = f"setpts=(PTS-STARTPTS)/{sp:.4f}," if sp > 1.01 else ""
                     cmd = [ff, "-y", "-loglevel", "error", "-ss", f"{c['start']:.3f}",
@@ -852,7 +857,10 @@ def make_edit(videos, music, out_path, refs=(), description="", beats_per_cut=2,
               copy_pacing=True, vary=True, max_dur=60.0, music_start=0.0,
               w_ref=1.0, w_mov=1.0, w_sharp=0.5, order="cronologico",
               template=None, use_endcard=True, w_shot=1.0, match_color=True, w_trick=3.0,
-              rewind=True, rewind_speed=3, darken=0.35, progress=_noop):
+              rewind=True, rewind_speed=3, darken=0.35, endcard_file=None, endcard_dur=3.0,
+              progress=_noop):
+    """endcard_file = imagen o video propio que se pone al final de cada edit (en vez del
+    cierre de la plantilla); endcard_dur = cuántos segundos se muestra si es imagen."""
     log = []
     progress(0.0, desc="Cargando modelo de visión")
     load_clip()
@@ -983,7 +991,23 @@ def make_edit(videos, music, out_path, refs=(), description="", beats_per_cut=2,
     if n_fast:
         log.append(f"{n_fast} pirueta(s) aceleradas un poco para que se vean completas.")
 
-    if tpl is not None and tpl.endcard and use_endcard:
+    if endcard_file and use_endcard:
+        # Cierre propio (imagen o video): reemplaza al cierre que trae la plantilla.
+        name = os.path.basename(endcard_file)
+        if os.path.splitext(endcard_file)[1].lower() in IMG_EXT:
+            frames = int(round(float(endcard_dur) * FPS_OUT))
+            clips.append(dict(path=endcard_file, name="(cierre)", start=0.0, frames=frames, score=1.0,
+                              crop=None, grade=False, move="logo", image=True))
+        else:
+            cap, efps, etotal = _open(endcard_file)
+            cap.release()
+            secs = etotal / efps if etotal > 1 else float(endcard_dur)   # sin nº de fotogramas: usa la duración elegida
+            frames = int(round(min(secs, ENDCARD_MAX_S) * FPS_OUT))
+            clips.append(dict(path=endcard_file, name="(cierre)", start=0.0, frames=frames, score=1.0,
+                              crop=None, grade=False, move="logo"))
+        fade = True    # la música se apaga suave al terminar el cierre
+        log.append(f"Cierre propio al final: {name} ({frames / FPS_OUT:.1f} s).")
+    elif tpl is not None and tpl.endcard and use_endcard:
         a, b = tpl.endcard
         fa, fb = round(a / tpl.fps * FPS_OUT), round(b / tpl.fps * FPS_OUT)
         clips.append(dict(path=tpl.path, name="(cierre con logo)", start=a / tpl.fps,

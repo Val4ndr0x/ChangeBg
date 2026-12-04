@@ -146,6 +146,7 @@ function sanitizeProfile(raw: any, frameIds: Set<string>): BrandProfile | null {
     template: DESIGN_TEMPLATES.some((t) => t.id === raw.template) ? raw.template : base.template,
     logo: typeof raw.logo === 'string' && isValidLogoFile(raw.logo) ? raw.logo : null,
     frameId: typeof raw.frameId === 'string' && frameIds.has(raw.frameId) ? raw.frameId : null,
+    altFrameId: typeof raw.altFrameId === 'string' && frameIds.has(raw.altFrameId) ? raw.altFrameId : null,
     countdown: Number.isFinite(countdown) ? Math.min(10, Math.max(0, countdown)) : base.countdown,
     colors,
     texts,

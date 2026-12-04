@@ -109,7 +109,7 @@ export function templateThumbPath(id: string): string {
   return path.join(TEMPLATES_DIR, `${id}.jpg`)
 }
 
-async function probe(file: string): Promise<{ duration: number, width: number, height: number }> {
+async function probe(file: string, isImage = false): Promise<{ duration: number, width: number, height: number }> {
   let stdout: string
   try {
     stdout = (await execFileAsync('ffprobe', [
@@ -132,6 +132,7 @@ async function probe(file: string): Promise<{ duration: number, width: number, h
   }
   const rot = Math.abs(Number(s.side_data_list?.find((d: any) => d.rotation != null)?.rotation ?? 0))
   const [w, h] = rot === 90 || rot === 270 ? [s.height, s.width] : [s.width, s.height]
+  if (isImage) return { duration: 0, width: Number(w), height: Number(h) }
   const duration = [j.format?.duration, s.duration].map(Number).find((d) => Number.isFinite(d) && d > 0)
   if (!duration) {
     console.error('[Porrismo] Plantilla sin duración:', stdout)
@@ -188,6 +189,75 @@ export async function deleteTemplate(id: string): Promise<void> {
   await fs.unlink(templateThumbPath(id)).catch(() => {})
 }
 
+// ------------------------------------------------------- cierre (final propio)
+// Un solo cierre guardado (imagen o video con el logo) que se pone al final de
+// cada video hasta que se reemplace o se elimine.
+
+const ENDCARD_DIR = path.join(PORRISMO_DIR, 'cierre')
+const ENDCARD_INDEX = path.join(ENDCARD_DIR, 'cierre.json')
+export const ENDCARD_THUMB = path.join(ENDCARD_DIR, 'cierre.jpg')
+export const ENDCARD_EXT = [...IMAGE_EXT, ...VIDEO_EXT]
+
+export interface PorrismoEndcard {
+  name: string
+  ext: string
+  kind: 'image' | 'video'
+  /** Segundos (0 si es imagen: dura lo que se elija al crear el video). */
+  duration: number
+  width: number
+  height: number
+  createdAt: string
+}
+
+const endcardFile = (e: Pick<PorrismoEndcard, 'ext'>) => path.join(ENDCARD_DIR, `cierre${e.ext}`)
+
+export async function getEndcard(): Promise<PorrismoEndcard | null> {
+  try {
+    const e = JSON.parse(await fs.readFile(ENDCARD_INDEX, 'utf8')) as PorrismoEndcard
+    return existsSync(endcardFile(e)) ? e : null
+  } catch {
+    return null
+  }
+}
+
+/** Guarda un archivo ya subido como el cierre (reemplaza al anterior). */
+export async function setEndcard(uploadedFile: string, ext: string, rawName: string): Promise<PorrismoEndcard> {
+  const kind = IMAGE_EXT.includes(ext) ? 'image' : 'video'
+  const info = await probe(uploadedFile, kind === 'image')
+  await deleteEndcard()
+  await fs.mkdir(ENDCARD_DIR, { recursive: true })
+  const entry: PorrismoEndcard = {
+    name: rawName.replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 60) || 'Cierre',
+    ext, kind,
+    duration: Math.round(info.duration * 100) / 100,
+    width: info.width,
+    height: info.height,
+    createdAt: new Date().toISOString()
+  }
+  const dest = endcardFile(entry)
+  await fs.rename(uploadedFile, dest).catch(async () => {
+    await fs.copyFile(uploadedFile, dest)
+    await fs.unlink(uploadedFile).catch(() => {})
+  })
+  // Miniatura: en video, un fotograma de la mitad (el logo ya suele estar armado).
+  const at = kind === 'video' ? Math.max(0, info.duration / 2) : 0
+  await execFileAsync('ffmpeg', [
+    '-v', 'error', '-y', ...(kind === 'video' ? ['-ss', at.toFixed(2)] : []), '-i', dest,
+    '-frames:v', '1', '-vf', 'scale=360:-2', '-q:v', '4', ENDCARD_THUMB
+  ]).catch(() => {})
+  const tmp = `${ENDCARD_INDEX}.tmp`
+  await fs.writeFile(tmp, JSON.stringify(entry, null, 2))
+  await fs.rename(tmp, ENDCARD_INDEX)
+  return entry
+}
+
+export async function deleteEndcard(): Promise<void> {
+  const e = await getEndcard()
+  await fs.unlink(ENDCARD_INDEX).catch(() => {})
+  await fs.unlink(ENDCARD_THUMB).catch(() => {})
+  if (e) await fs.unlink(endcardFile(e)).catch(() => {})
+}
+
 // ----------------------------------------------------------------- trabajos
 
 export interface PorrismoOptions {
@@ -207,6 +277,10 @@ export interface PorrismoOptions {
   vary?: boolean
   max_dur?: number
   music_start?: number
+  /** Poner el cierre propio guardado al final (reemplaza al de la plantilla). */
+  custom_endcard?: boolean
+  /** Segundos que se muestra el cierre si es una imagen. */
+  endcard_dur?: number
 }
 
 export interface PorrismoRequest {
@@ -270,7 +344,8 @@ function cleanOptions(o: PorrismoOptions = {}): PorrismoOptions {
     copy_pacing: bool(o.copy_pacing),
     vary: bool(o.vary),
     max_dur: clamp(o.max_dur, 5, 300),
-    music_start: clamp(o.music_start, 0, 3600)
+    music_start: clamp(o.music_start, 0, 3600),
+    endcard_dur: clamp(o.endcard_dur, 1, 10)
   }
 }
 
@@ -329,14 +404,25 @@ export async function startJob(req: PorrismoRequest): Promise<PorrismoJob> {
   const placedRefs: string[] = []
   for (let i = 0; i < refs.length; i++) placedRefs.push(await place(refs[i]!, names[String(req.refs![i])]))
   const placedTemplate = template ? await place(template, templateName, true) : undefined
+  // Cierre propio: se enlaza al trabajo para que reemplazarlo mientras se procesa no lo rompa.
+  const options = cleanOptions(req.options)
+  let placedEndcard: string | undefined
+  if (req.options?.custom_endcard === true) {
+    const e = await getEndcard()
+    if (e) {
+      placedEndcard = await place(endcardFile(e), `cierre${e.ext}`, true)
+      options.use_endcard = true
+    }
+  }
 
   const spec = {
     videos: placedVideos,
     template: placedTemplate ?? null,
+    endcard: placedEndcard ?? null,
     music: placedMusic ?? null,
     refs: placedRefs,
     description: typeof req.description === 'string' ? req.description.slice(0, 500) : '',
-    options: cleanOptions(req.options)
+    options
   }
   const slug = templateName.normalize('NFD').replace(/[^\w]+/g, '-').replace(/^-|-$/g, '').toLowerCase().slice(0, 30)
   const run = chain.then(() => runJob(job, spec, slug))

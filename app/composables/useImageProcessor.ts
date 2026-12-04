@@ -8,9 +8,13 @@ export function useImageProcessor() {
   const resultUrl = ref<string | null>(null)
   const previewUrl = ref<string | null>(null)
   const selectedFile = ref<File | null>(null)
+  /** Aviso tras pulsar «Imprimir» (Windows imprime directo). */
+  const printNotice = ref<{ ok: boolean, text: string } | null>(null)
   const backgroundMode = ref<BackgroundMode>('original-overlay')
   // Modo ligero por defecto: el de alta calidad puede colgar PCs de 8 GB.
   const engine = ref<Engine>('ligero')
+  // Horizontal / vertical, elegido en la pantalla de la cámara.
+  const { orientation: photoOrientation } = usePhotoOrientation()
 
   onMounted(() => {
     try {
@@ -36,6 +40,7 @@ export function useImageProcessor() {
       formData.append('image', selectedFile.value)
       formData.append('mode', backgroundMode.value)
       formData.append('engine', engine.value)
+      if (photoOrientation.value) formData.append('orientation', photoOrientation.value)
 
       if (backgroundMode.value !== 'black') {
         formData.append('originalImage', selectedFile.value)
@@ -99,17 +104,16 @@ export function useImageProcessor() {
     if (!resultUrl.value) return
 
     const filename = resultUrl.value.split('/').pop()
+    printNotice.value = null
 
     try {
-      const response = await fetch('/api/open-in-preview', {
+      const res = await $fetch<{ printed?: boolean }>('/api/open-in-preview', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ filename })
+        body: { filename }
       })
-
-      if (!response.ok) throw new Error('No se pudo abrir la imagen')
-    } catch {
-      error.value = 'No se pudo abrir la imagen para imprimir.'
+      if (res?.printed) printNotice.value = { ok: true, text: 'Enviada a la impresora ✓' }
+    } catch (e: any) {
+      printNotice.value = { ok: false, text: e?.data?.statusMessage ?? 'No se pudo enviar la foto a imprimir.' }
     }
   }
 
@@ -122,6 +126,7 @@ export function useImageProcessor() {
     error.value = null
     isProcessing.value = false
     selectedFile.value = null
+    printNotice.value = null
   }
 
   onUnmounted(() => {
@@ -142,6 +147,7 @@ export function useImageProcessor() {
     setFile,
     download,
     print,
+    printNotice,
     reset
   }
 }

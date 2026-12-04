@@ -1,10 +1,7 @@
-import { execFile } from 'node:child_process'
-import { promisify } from 'node:util'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { printLogger } from '../utils/printLogger'
-
-const execFileAsync = promisify(execFile)
+import { printImage } from '../utils/printImage'
 
 export const OUTPUT_DIR = path.resolve('public/output')
 export const PRINTED_DIR = path.join(OUTPUT_DIR, 'printed')
@@ -12,7 +9,6 @@ export const FAILED_DIR = path.join(OUTPUT_DIR, 'failed')
 
 const MAX_RETRIES = Number(process.env.PRINT_MAX_RETRIES ?? 3)
 const RETRY_DELAY_MS = Number(process.env.PRINT_RETRY_DELAY_MS ?? 5000)
-const PRINTER_NAME = process.env.PRINT_PRINTER_NAME || undefined
 const DELETE_AFTER_PRINT = process.env.PRINT_DELETE_AFTER_PRINT === 'true'
 
 interface QueueItem {
@@ -28,7 +24,7 @@ function sleep(ms: number): Promise<void> {
 /**
  * Single-worker FIFO print queue for `public/output`. One `enqueue()` call
  * per detected file; `processQueue()` runs alone (guarded by `processing`)
- * so only one `lp` job is ever in flight, which is what keeps prints in
+ * so only one print job is ever in flight, which is what keeps prints in
  * arrival order even if several photos land within the same second.
  */
 class PrintQueue {
@@ -93,9 +89,8 @@ class PrintQueue {
       printLogger.info(`Inicio de impresión: ${item.fileName} (intento ${item.attempts}/${totalAttempts})`)
 
       try {
-        const args = PRINTER_NAME ? ['-d', PRINTER_NAME, item.filePath] : [item.filePath]
-        await execFileAsync('lp', args)
-        printLogger.info(`Impresión completada: ${item.fileName}`)
+        const printer = await printImage(item.filePath)
+        printLogger.info(`Impresión completada: ${item.fileName} (impresora: ${printer})`)
         await this.markPrinted(item)
         return true
       } catch (error) {

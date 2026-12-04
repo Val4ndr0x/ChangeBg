@@ -105,6 +105,11 @@
           </button>
         </li>
       </ul>
+
+      <div class="mt-10 grid gap-4 lg:grid-cols-2">
+        <CameraPicker />
+        <PrinterPicker />
+      </div>
     </main>
   </div>
 </template>

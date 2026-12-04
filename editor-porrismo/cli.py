@@ -3,7 +3,7 @@
 Uso: python cli.py <trabajo.json>
 
 El JSON trae las rutas y los ajustes de make_edit (ver editor.py):
-  {"videos": [...], "out": "...", "template": "...", "music": null, "refs": [],
+  {"videos": [...], "out": "...", "template": "...", "endcard": null, "music": null, "refs": [],
    "description": "", "options": {...}, "result": "resultado.json"}
 
 Mientras trabaja escribe en stdout líneas "@@PORRISMO {json}" con el progreso;
@@ -25,6 +25,7 @@ ALLOWED = {
     "music_start": float, "w_ref": float, "w_mov": float, "w_sharp": float,
     "order": str, "use_endcard": bool, "w_shot": float, "match_color": bool,
     "w_trick": float, "rewind": bool, "rewind_speed": int, "darken": float,
+    "endcard_dur": float,
 }
 
 
@@ -51,7 +52,8 @@ def main(spec_path):
             opts["order"] = "cronologico"
         rows, log = make_edit(spec["videos"], spec.get("music"), spec["out"],
                               refs=spec.get("refs") or [], description=spec.get("description") or "",
-                              template=spec.get("template"), progress=progress, **opts)
+                              template=spec.get("template"), endcard_file=spec.get("endcard"),
+                              progress=progress, **opts)
         out = {"ok": True, "rows": [[_plain(x) for x in r] for r in rows], "log": log}
     except Exception as e:  # noqa: BLE001 — cualquier error se devuelve a la app
         traceback.print_exc()

@@ -33,12 +33,13 @@ const FACE_TARGET_Y = 0.42
 
 export class Composer {
   private backgroundPath: string
-  private framePath: string
+  /** null = sin marco de imagen (el evento no tiene marco para esta orientación). */
+  private framePath: string | null
   private faceDetector = new FaceDetector()
 
-  constructor(backgroundPath?: string, framePath?: string) {
+  constructor(backgroundPath?: string, framePath?: string | null) {
     this.backgroundPath = backgroundPath ?? DEFAULT_BACKGROUND
-    this.framePath = framePath ?? DEFAULT_FRAME
+    this.framePath = framePath === undefined ? DEFAULT_FRAME : framePath
   }
 
   async compose(input: CompositorInput): Promise<Buffer> {
@@ -89,6 +90,12 @@ export class Composer {
    * detectable, se usa el tamaño de la persona como antes.
    */
   private async resolveLayout(personWidth: number, personHeight: number) {
+    if (!this.framePath) {
+      // Sin marco: la foto ocupa todo el lienzo, a la misma altura de impresión.
+      const canvasHeight = CANVAS_HEIGHT
+      const canvasWidth = Math.max(1, Math.round(canvasHeight * (personWidth / personHeight)))
+      return { canvasWidth, canvasHeight, windowLeft: 0, windowTop: 0, windowWidth: canvasWidth, windowHeight: canvasHeight }
+    }
     try {
       const window = await detectFrameWindow(this.framePath)
       const frameAspect = window.frameWidth / window.frameHeight
@@ -278,6 +285,7 @@ export class Composer {
   }
 
   private async loadFrame(width: number, height: number): Promise<Buffer> {
+    if (!this.framePath) return this.generateFrame(width, height)
     try {
       const stat = await fs.stat(this.framePath)
       const key = `${stat.mtimeMs}:${width}x${height}`

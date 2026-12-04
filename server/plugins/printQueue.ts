@@ -8,11 +8,8 @@ const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg'])
 export default defineNitroPlugin(async () => {
   await printQueue.ensureDirs()
 
-  if (process.platform !== 'darwin') {
-    printLogger.warn(
-      `Plataforma "${process.platform}" detectada: la impresión usa el comando 'lp' (CUPS), disponible en macOS. ` +
-      'El watcher seguirá activo, pero los trabajos de impresión probablemente fallarán en este equipo.'
-    )
+  if (process.platform !== 'darwin' && process.platform !== 'win32') {
+    printLogger.warn(`Plataforma "${process.platform}" sin soporte de impresión: solo macOS y Windows.`)
   }
 
   // depth: 0 -> solo archivos directamente dentro de OUTPUT_DIR, para no

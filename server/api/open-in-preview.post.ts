@@ -1,20 +1,16 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import fs from 'node:fs/promises'
+import path from 'node:path'
 import { getOutputPath } from '../utils/tempFiles'
+import { OUTPUT_DIR } from '../services/PrintQueue'
 
 const execFileAsync = promisify(execFile)
 const FILENAME_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.png$/i
 
-// El cliente final usa macOS (ver LEEME-Mac.txt); win32 solo se soporta acá
-// para poder probar el flujo de impresión en una máquina de desarrollo Windows.
+// macOS: abre la foto en Vista Previa para imprimirla a mano.
 async function openWithDefaultApp(filePath: string): Promise<void> {
-  if (process.platform === 'darwin') {
-    await execFileAsync('open', ['-a', 'Preview', filePath])
-    return
-  }
-
-  await execFileAsync('powershell', ['-NoProfile', '-Command', 'Start-Process', '-FilePath', filePath])
+  await execFileAsync('open', ['-a', 'Preview', filePath])
 }
 
 export default defineEventHandler(async (event) => {
@@ -35,6 +31,20 @@ export default defineEventHandler(async (event) => {
     await fs.access(filePath)
   } catch {
     throw createError({ statusCode: 404, statusMessage: 'Imagen no encontrada' })
+  }
+
+  // Windows: imprime directo. Se copia a la carpeta de la cola de impresión
+  // (public/output), que la imprime en orden en la impresora elegida.
+  if (process.platform === 'win32') {
+    try {
+      await fs.mkdir(OUTPUT_DIR, { recursive: true })
+      // Nombre único: permite reimprimir la misma foto.
+      await fs.copyFile(filePath, path.join(OUTPUT_DIR, `${Date.now()}-${filename}`))
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Error desconocido'
+      throw createError({ statusCode: 500, statusMessage: `No se pudo enviar a imprimir: ${message}` })
+    }
+    return { success: true, printed: true }
   }
 
   try {

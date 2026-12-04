@@ -247,6 +247,7 @@
       <ResultPreview
         v-else
         :image-url="processor.resultUrl.value"
+        :print-notice="processor.printNotice.value"
         @download="processor.download(t.downloadFilename)"
         @print="processor.print()"
         @reset="processor.reset()"
@@ -335,6 +336,9 @@ const showDesign = ref(false)
 
 // Desde la lista de eventos (/photobooth?…): ?diseno=1 abre el panel "Diseño" al entrar.
 const route = useRoute()
+// La webcam queda abierta entre fotos (ver useWebcamStream.ts); al salir del booth se apaga.
+onUnmounted(releaseWebcam)
+
 onMounted(() => {
   if (route.query.diseno === '1') {
     showDesign.value = true

@@ -65,6 +65,11 @@ export interface BrandProfile {
   logo: string | null
   /** Marco que se activa al elegir este evento, o null para no tocarlo. */
   frameId: string | null
+  /**
+   * Marco para el otro formato (vertical si el principal es horizontal, y al
+   * revés). Se usa cuando en el booth eligen tomar la foto en ese formato.
+   */
+  altFrameId: string | null
   /** Segundos de cuenta regresiva antes de tomar la foto. */
   countdown: number
   colors: BrandColors
@@ -90,6 +95,7 @@ export function defaultProfile(): BrandProfile {
     template: DEFAULT_TEMPLATE_ID,
     logo: null,
     frameId: null,
+    altFrameId: null,
     countdown: 5,
     colors: { ...DEFAULT_COLORS },
     texts: { ...DEFAULT_TEXTS },
@@ -537,3 +543,6 @@ export function effectiveTemplate(profile: Pick<BrandProfile, 'template' | 'layo
     sparkles: s.sparkles ?? base.sparkles
   }
 }
+
+/** Formato de la foto: horizontal o vertical. */
+export type PhotoOrientation = 'landscape' | 'portrait'

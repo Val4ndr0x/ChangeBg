@@ -235,9 +235,19 @@
                 <label class="field-label" for="frame-select">Marco de este evento</label>
                 <select id="frame-select" v-model="draft.frameId" class="field mt-1.5">
                   <option :value="null">No cambiar el marco al elegir el evento</option>
-                  <option v-for="f in frames" :key="f.id" :value="f.id">{{ f.name }}</option>
+                  <option v-for="f in frames" :key="f.id" :value="f.id">{{ f.name }} · {{ frameShape(f) }}</option>
                 </select>
                 <p class="mt-1 text-[11px] text-zinc-500">Los marcos se suben desde el botón «Marcos».</p>
+              </div>
+              <div>
+                <label class="field-label" for="alt-frame-select">Marco para fotos en el otro formato</label>
+                <select id="alt-frame-select" v-model="draft.altFrameId" class="field mt-1.5">
+                  <option :value="null">Ninguno (sale sin marco)</option>
+                  <option v-for="f in frames" :key="f.id" :value="f.id">{{ f.name }} · {{ frameShape(f) }}</option>
+                </select>
+                <p class="mt-1 text-[11px] text-zinc-500">
+                  En el booth se puede elegir foto horizontal o vertical. Si el marco del evento es horizontal, elige aquí uno vertical (y al revés).
+                </p>
               </div>
             </div>
           </details>
@@ -294,7 +304,9 @@ const emit = defineEmits<{ close: [] }>()
 const { state, draft, active, logoUrl, save, uploadLogo, customizeMode, selectedEl } = useBranding()
 const frameVersion = useState('frame-version', () => 0)
 
-const frames = ref<{ id: string; name: string }[]>([])
+const frames = ref<{ id: string; name: string; width?: number; height?: number }[]>([])
+const frameShape = (f: { width?: number; height?: number }) =>
+  !f.width || !f.height ? '' : f.width >= f.height ? 'horizontal' : 'vertical'
 const busy = ref(false)
 const uploadingLogo = ref(false)
 const savedFlash = ref(false)
@@ -431,7 +443,7 @@ function close() {
 
 async function loadFrames() {
   try {
-    const data = await $fetch<{ frames: { id: string; name: string }[] }>('/api/frames')
+    const data = await $fetch<{ frames: { id: string; name: string; width: number; height: number }[] }>('/api/frames')
     frames.value = data.frames
   } catch {
     frames.value = []

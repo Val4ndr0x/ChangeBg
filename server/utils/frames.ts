@@ -10,6 +10,10 @@ import { randomUUID } from 'node:crypto'
 export const FRAME_HEIGHT = 2400
 
 const DEFAULT_FRAME_PATH = path.resolve('public/frames/frame.png')
+/** Versión vertical del marco original (ver scripts/make-portrait-frame.mjs). */
+export const DEFAULT_PORTRAIT_ID = 'default-portrait'
+const DEFAULT_PORTRAIT_PATH = path.resolve('public/frames/frame-portrait.png')
+const BUILT_IN = new Set(['default', DEFAULT_PORTRAIT_ID])
 const FRAMES_DIR = path.resolve('server/frames')
 const THUMBS_DIR = path.join(FRAMES_DIR, 'thumbs')
 const INDEX_PATH = path.join(FRAMES_DIR, 'frames.json')
@@ -18,7 +22,7 @@ const THUMB_WIDTH = 360
 const ALPHA_THRESHOLD = 10
 // Al menos este porcentaje del marco debe ser transparente (la ventana de la foto).
 const MIN_WINDOW_FRACTION = 0.1
-const ID_PATTERN = /^(default|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/
+const ID_PATTERN = /^(default|default-portrait|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/
 
 export interface FrameEntry {
   id: string
@@ -56,12 +60,22 @@ async function writeIndex(index: FrameIndex): Promise<void> {
 }
 
 export function getFramePath(id: string): string {
-  return id === 'default' ? DEFAULT_FRAME_PATH : path.join(FRAMES_DIR, `${id}.png`)
+  if (id === 'default') return DEFAULT_FRAME_PATH
+  if (id === DEFAULT_PORTRAIT_ID) return DEFAULT_PORTRAIT_PATH
+  return path.join(FRAMES_DIR, `${id}.png`)
 }
 
 /** Ruta del marco que se usa ahora para componer. */
 export async function getActiveFramePath(): Promise<string> {
   const { active, frames } = await readIndex()
+  if (active === DEFAULT_PORTRAIT_ID) {
+    try {
+      await fs.access(DEFAULT_PORTRAIT_PATH)
+      return DEFAULT_PORTRAIT_PATH
+    } catch {
+      // Sin el archivo vertical, se vuelve al marco original.
+    }
+  }
   if (active !== 'default' && frames.some((f) => f.id === active)) {
     const p = getFramePath(active)
     try {
@@ -77,8 +91,12 @@ export async function getActiveFramePath(): Promise<string> {
 export async function listFrames(): Promise<{ active: string; frames: FrameEntry[] }> {
   const index = await readIndex()
   const meta = await sharp(DEFAULT_FRAME_PATH).metadata().catch(() => ({ width: 0, height: 0 }))
+  const portrait = await sharp(DEFAULT_PORTRAIT_PATH).metadata().catch(() => null)
   const frames: FrameEntry[] = [
-    { id: 'default', name: 'Marco original', width: meta.width ?? 0, height: meta.height ?? 0, builtIn: true },
+    { id: 'default', name: 'Marco original (horizontal)', width: meta.width ?? 0, height: meta.height ?? 0, builtIn: true },
+    ...(portrait
+      ? [{ id: DEFAULT_PORTRAIT_ID, name: 'Marco original (vertical)', width: portrait.width ?? 0, height: portrait.height ?? 0, builtIn: true }]
+      : []),
     ...index.frames.map((f) => ({ ...f, builtIn: false }))
   ]
   const active = frames.some((f) => f.id === index.active) ? index.active : 'default'
@@ -149,7 +167,7 @@ export async function saveFrame(
 
 export async function setActiveFrame(id: string): Promise<void> {
   const index = await readIndex()
-  if (id !== 'default' && !index.frames.some((f) => f.id === id)) {
+  if (!BUILT_IN.has(id) && !index.frames.some((f) => f.id === id)) {
     throw new FrameError('Ese marco no existe.')
   }
   index.active = id
@@ -157,7 +175,7 @@ export async function setActiveFrame(id: string): Promise<void> {
 }
 
 export async function deleteFrame(id: string): Promise<void> {
-  if (id === 'default') throw new FrameError('El marco original no se puede borrar.')
+  if (BUILT_IN.has(id)) throw new FrameError('El marco original no se puede borrar.')
   const index = await readIndex()
   if (!index.frames.some((f) => f.id === id)) throw new FrameError('Ese marco no existe.')
 

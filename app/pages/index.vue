@@ -29,7 +29,7 @@
 
         <ul class="mt-10 grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-3">
           <li
-            v-for="(tool, i) in tools"
+            v-for="(tool, i) in visibleTools"
             :key="tool.name"
             class="enter"
             :style="{ '--d': `${80 + i * 45}ms` }"
@@ -123,7 +123,11 @@ onMounted(() => {
 onBeforeUnmount(() => clearInterval(timer))
 
 // Iconos de trazo 24x24 con el mismo grosor.
-const tools = [
+// Los módulos sin `to` (aún no hechos) quedan definidos pero no se muestran.
+// Para mostrarlos de nuevo como "Próximamente", usa `tools` en lugar de `visibleTools` en el v-for.
+const visibleTools = computed(() => tools.filter((t) => t.to))
+
+const tools: { name: string, desc: string, to?: string, icon: string }[] = [
   {
     name: 'Change BG',
     desc: 'Photo booth: cambia el fondo e imprime.',

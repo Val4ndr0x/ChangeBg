@@ -1,9 +1,14 @@
 import { getFrameWindowRatio } from '../utils/frameWindow'
-import { getActiveFramePath } from '../utils/frames'
+import { NO_FRAME_RATIO, parseOrientation, resolveFrameFor } from '../utils/orientation'
 
-const FALLBACK_RATIO = 3 / 4
-
-export default defineEventHandler(async () => {
-  const aspectRatio = await getFrameWindowRatio(await getActiveFramePath()).catch(() => FALLBACK_RATIO)
-  return { aspectRatio }
+/**
+ * Proporción de la foto para la guía de la cámara. Con ?orientation=landscape|portrait
+ * devuelve la del marco que se usará en ese formato.
+ */
+export default defineEventHandler(async (event) => {
+  const { framePath, orientation } = await resolveFrameFor(parseOrientation(getQuery(event).orientation))
+  const aspectRatio = framePath
+    ? await getFrameWindowRatio(framePath).catch(() => NO_FRAME_RATIO[orientation])
+    : NO_FRAME_RATIO[orientation]
+  return { aspectRatio, orientation, hasFrame: !!framePath }
 })

@@ -94,6 +94,43 @@
           </label>
           <p v-if="noTemplate" class="mt-1 text-xs text-zinc-500">Sube la canción en «Ajustes avanzados».</p>
         </div>
+
+        <!-- 3. Cierre -->
+        <div>
+          <h2 class="text-sm font-semibold text-zinc-300">3. Cierre <span class="font-normal text-zinc-500">· imagen o video con tu logo que va al final de cada video</span></h2>
+          <div class="mt-3 flex items-center gap-4">
+            <div class="aspect-[9/16] w-24 shrink-0 overflow-hidden rounded-2xl bg-zinc-900 ring-1 ring-white/10">
+              <img v-if="endcard" :src="`/porrismo-cierre?v=${encodeURIComponent(endcard.createdAt)}`" alt="Cierre guardado" class="h-full w-full object-cover" @error="($event.target as HTMLImageElement).style.visibility = 'hidden'">
+              <div v-else class="flex h-full items-center justify-center px-2 text-center text-[11px] text-zinc-600">Sin cierre</div>
+            </div>
+            <div class="min-w-0 flex-1 space-y-2">
+              <template v-if="endcard">
+                <p class="truncate text-sm text-zinc-200">{{ endcard.name }}</p>
+                <p class="text-xs text-zinc-500">{{ endcard.kind === 'image' ? 'Imagen' : `Video · ${endcard.duration.toFixed(1)} s` }}</p>
+              </template>
+              <p v-else class="text-xs text-zinc-500">Se guarda y se usa en todos los videos hasta que lo cambies.</p>
+              <div class="flex flex-wrap items-center gap-2">
+                <label
+                  class="cursor-pointer rounded-xl bg-zinc-800 px-3 py-1.5 text-xs ring-1 ring-white/10 transition hover:bg-zinc-700"
+                  :class="busy || endUploading ? 'pointer-events-none opacity-50' : ''"
+                >
+                  {{ endUploading ? `Guardando… ${Math.round(endProgress * 100)}%` : endcard ? 'Cambiar' : 'Subir cierre' }}
+                  <input type="file" accept="image/*,video/*" class="sr-only" :disabled="busy || endUploading" @change="onEndcardFile">
+                </label>
+                <button v-if="endcard && !busy" type="button" class="text-xs text-zinc-500 hover:text-red-400" @click="removeEndcard">Eliminar</button>
+              </div>
+            </div>
+          </div>
+          <template v-if="endcard">
+            <label class="mt-3 flex items-center gap-2 text-sm text-zinc-300">
+              <input v-model="o.custom_endcard" type="checkbox" class="accent-red-500" :disabled="busy"> Poner este cierre al final del video
+            </label>
+            <div v-if="o.custom_endcard && endcard.kind === 'image'" class="mt-2 pl-6">
+              <label class="text-xs text-zinc-400" for="endd">Duración del cierre: {{ o.endcard_dur.toFixed(1) }} s</label>
+              <input id="endd" v-model.number="o.endcard_dur" type="range" min="1" max="10" step="0.5" class="w-full accent-red-500" :disabled="busy">
+            </div>
+          </template>
+        </div>
       </section>
 
       <!-- ================= Ajustes y resultado ================= -->
@@ -116,9 +153,10 @@
           <label class="flex items-center gap-2 text-sm font-medium" :class="noTemplate ? 'opacity-40' : ''">
             <input v-model="o.match_color" type="checkbox" class="accent-red-500" :disabled="busy || noTemplate"> Igualar los colores a los de la plantilla
           </label>
-          <label class="flex items-center gap-2 text-sm font-medium" :class="noTemplate ? 'opacity-40' : ''">
-            <input v-model="o.use_endcard" type="checkbox" class="accent-red-500" :disabled="busy || noTemplate"> Poner el cierre con logo de la plantilla
+          <label class="flex items-center gap-2 text-sm font-medium" :class="noTemplate || usingOwnEndcard ? 'opacity-40' : ''">
+            <input v-model="o.use_endcard" type="checkbox" class="accent-red-500" :disabled="busy || noTemplate || usingOwnEndcard"> Poner el cierre con logo de la plantilla
           </label>
+          <p v-if="usingOwnEndcard && !noTemplate" class="-mt-3 pl-6 text-xs text-zinc-500">Se usa tu cierre (paso 3) en su lugar.</p>
 
           <!-- Avanzados -->
           <details class="group rounded-2xl bg-zinc-950/60 ring-1 ring-white/5" :open="noTemplate || undefined">
@@ -252,6 +290,7 @@ useHead({
 })
 
 interface Template { id: string, name: string, ext: string, duration: number, width: number, height: number }
+interface Endcard { name: string, ext: string, kind: 'image' | 'video', duration: number, width: number, height: number, createdAt: string }
 interface Job {
   id: string
   status: 'queued' | 'processing' | 'done' | 'error' | 'canceled'
@@ -291,7 +330,9 @@ const DEFAULTS = {
   copy_pacing: true,
   vary: true,
   max_dur: 60,
-  music_start: 0
+  music_start: 0,
+  custom_endcard: true,
+  endcard_dur: 3
 }
 const OPTS_KEY = 'porrismo-opciones'
 const JOB_KEY = 'porrismo-trabajo'
@@ -310,6 +351,11 @@ const templateId = ref<string | null>(null)
 const noTemplate = ref(false)
 const tplUploading = ref(false)
 const tplProgress = ref(0)
+
+const endcard = ref<Endcard | null>(null)
+const endUploading = ref(false)
+const endProgress = ref(0)
+const usingOwnEndcard = computed(() => !!endcard.value && o.custom_endcard)
 
 const phase = ref<'idle' | 'uploading' | 'queued' | 'processing'>('idle')
 const progress = ref(0)
@@ -430,6 +476,44 @@ async function removeTemplate(t: Template) {
   }
 }
 
+// --- Cierre (final con logo de cada video)
+async function loadEndcard() {
+  try {
+    endcard.value = (await $fetch<{ endcard: Endcard | null }>('/api/porrismo/endcard')).endcard
+  } catch {}
+}
+
+async function onEndcardFile(e: Event) {
+  const f = pick(e)[0]
+  if (!f) return
+  if (!f.type.startsWith('image/') && !isVideo(f)) {
+    error.value = 'El cierre debe ser una imagen o un video.'
+    return
+  }
+  error.value = null
+  endUploading.value = true
+  endProgress.value = 0
+  try {
+    const params = new URLSearchParams({ ext: ext(f), name: f.name.replace(/\.[^.]+$/, '') })
+    endcard.value = await upload(`/api/porrismo/endcard?${params}`, f, (l) => { endProgress.value = l / f.size })
+    o.custom_endcard = true
+  } catch (err) {
+    error.value = errMsg(err)
+  } finally {
+    endUploading.value = false
+  }
+}
+
+async function removeEndcard() {
+  if (!window.confirm('¿Eliminar el cierre guardado?')) return
+  try {
+    await $fetch('/api/porrismo/endcard', { method: 'DELETE' })
+    endcard.value = null
+  } catch (err) {
+    error.value = errMsg(err)
+  }
+}
+
 // --- Crear el video
 async function start() {
   if (!canStart.value) return
@@ -460,7 +544,7 @@ async function start() {
         template: noTemplate.value ? undefined : templateId.value,
         description: description.value,
         names: Object.fromEntries(ids.map((id, i) => [id, files[i]!.name])),
-        options: { ...o, darken: o.darken / 100 }
+        options: { ...o, darken: o.darken / 100, custom_endcard: usingOwnEndcard.value }
       }
     })
     localStorage.setItem(JOB_KEY, job.id)
@@ -503,7 +587,7 @@ async function cancel() {
 onMounted(async () => {
   try { Object.assign(o, JSON.parse(localStorage.getItem(OPTS_KEY) ?? '{}')) } catch {}
   watch(o, (v) => localStorage.setItem(OPTS_KEY, JSON.stringify(v)), { deep: true })
-  await loadTemplates()
+  await Promise.all([loadTemplates(), loadEndcard()])
   // Si se salió de la página con un video en proceso, se retoma.
   const pending = localStorage.getItem(JOB_KEY)
   if (pending) {
