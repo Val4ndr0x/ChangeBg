@@ -78,6 +78,8 @@ export class BatchRunner {
   private state: BatchState = { enabled: false, settings: null, items: {} }
   private saving: Promise<unknown> = Promise.resolve()
   private running = false
+  /** true mientras la app se cierra para actualizarse: no se empiezan videos nuevos. */
+  static hold = false
   private kickTimer: NodeJS.Timeout | null = null
   private lastSeen = new Map<string, { sig: string, since: number }>()
   private fpCache = new Map<string, string>()
@@ -201,7 +203,7 @@ export class BatchRunner {
     try {
       while (true) {
         const ready = await this.scan()
-        if (!this.state.enabled || this.blocked) break
+        if (!this.state.enabled || this.blocked || BatchRunner.hold) break
         const next = ready[0]
         if (!next) break
         const ok = await this.processItem(next)
@@ -506,6 +508,16 @@ export { BatchError }
 const runners = new Map<BatchTool, BatchRunner>()
 
 let starting: Promise<void> | null = null
+
+/** ¿Algún lote está editando un video ahora mismo? */
+export function batchBusy(): boolean {
+  return [...runners.values()].some((r) => r.status().current)
+}
+
+/** Deja de tomar videos nuevos (la app se va a reiniciar para actualizarse). */
+export function holdBatch(on = true): void {
+  BatchRunner.hold = on
+}
 
 export async function getRunner(tool: string): Promise<BatchRunner | undefined> {
   await initBatch()

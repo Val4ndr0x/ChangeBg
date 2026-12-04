@@ -64,6 +64,12 @@ export function getJob(id: string): SlowMoJob | undefined {
   return jobs.get(id)
 }
 
+/** ¿Hay algún video en cola o editándose? (para no cortarlo al actualizar la app) */
+export function hasActiveJobs(): boolean {
+  for (const j of jobs.values()) if (j.status === 'queued' || j.status === 'processing') return true
+  return false
+}
+
 export function jobOutputPath(id: string): string {
   return path.join(WORK_DIR, `${id}.mp4`)
 }

@@ -84,7 +84,7 @@
     <footer class="relative z-10">
       <div class="mx-auto flex max-w-5xl items-center justify-between px-6 py-5 text-xs text-zinc-600">
         <span>La Oveja Negra Creativa S.A.S</span>
-        <span>Sistema LONC</span>
+        <ClientOnly><UpdateNotice /><template #fallback><span>Sistema LONC</span></template></ClientOnly>
       </div>
     </footer>
   </div>

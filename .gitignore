@@ -54,3 +54,6 @@ server/printing/
 
 # Estado del lote automático (Videos\VideosBase → Videos Finales)
 server/lote/
+
+# Marca de "equipo del cliente" (activa las actualizaciones automaticas) y registro del lanzador
+.lonc-cliente
