@@ -159,6 +159,8 @@ while ($true) {
   $env:LONC_LAUNCHER = '1'
   if ($IsClient) { $env:LONC_UPDATES = '1' } else { Remove-Item Env:LONC_UPDATES -ErrorAction SilentlyContinue }
   $server = Start-Process -FilePath 'node' -ArgumentList '.output/server/index.mjs' -WorkingDirectory $Root -NoNewWindow -PassThru
+  # Sin leer Handle ahora, PowerShell 5.1 deja ExitCode vacio al terminar (y no se detecta el 75).
+  $null = $server.Handle
 
   if ($firstRun) {
     for ($i = 0; $i -lt 60 -and -not (Port-Busy); $i++) { Start-Sleep -Seconds 1 }
