@@ -51,3 +51,6 @@ __pycache__/
 
 # Impresora elegida en este equipo
 server/printing/
+
+# Estado del lote automático (Videos\VideosBase → Videos Finales)
+server/lote/

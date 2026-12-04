@@ -94,6 +94,8 @@
           </button>
         </div>
 
+        <BatchPanel tool="slowmo" :get-settings="batchSettings" />
+
         <div v-if="busy" class="space-y-2" role="status">
           <div class="h-2 overflow-hidden rounded-full bg-zinc-800">
             <div class="h-full rounded-full bg-red-500 transition-[width] duration-500" :style="{ width: `${Math.round(progress * 100)}%` }" />
@@ -252,6 +254,17 @@ async function onMusic(e: Event) {
     error.value = errMsg(err)
   }
 }
+
+// Ajustes de la pantalla para el lote automático (las poses las detecta el servidor).
+const batchSettings = () => ({
+  zoom: zoom.value,
+  fill: fill.value,
+  track: track.value,
+  rewind: rewind.value,
+  outro: outro.value,
+  music: music.value,
+  musicStart: musicStart.value
+})
 
 async function start() {
   if (!file.value) return

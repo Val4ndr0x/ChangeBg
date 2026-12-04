@@ -129,7 +129,7 @@ const visibleTools = computed(() => tools.filter((t) => t.to))
 
 const tools: { name: string, desc: string, to?: string, icon: string }[] = [
   {
-    name: 'Change BG',
+    name: 'Photo Booth',
     desc: 'Photo booth: cambia el fondo e imprime.',
     to: '/photobooth',
     icon: '<rect x="3" y="6" width="18" height="14" rx="3"/><circle cx="12" cy="13" r="3.5"/><path stroke-linejoin="round" d="M8.5 6l1.2-2h4.6l1.2 2"/>'

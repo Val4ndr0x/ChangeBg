@@ -239,6 +239,8 @@
           <p v-if="!busy && missing" class="-mt-2 text-center text-xs text-zinc-500">{{ missing }}</p>
         </div>
 
+        <BatchPanel tool="porrismo" folders :get-settings="batchSettings" :missing="batchMissing" />
+
         <div v-if="busy" class="space-y-2" role="status">
           <div class="h-2 overflow-hidden rounded-full bg-zinc-800">
             <div class="h-full rounded-full bg-red-500 transition-[width] duration-500" :style="{ width: `${Math.round(progress * 100)}%` }" />
@@ -511,6 +513,30 @@ async function removeEndcard() {
     endcard.value = null
   } catch (err) {
     error.value = errMsg(err)
+  }
+}
+
+// --- Lote automático: usa la plantilla, el cierre y los ajustes de esta pantalla.
+const batchMissing = computed(() => noTemplate.value
+  ? (music.value ? '' : 'Para el lote sin plantilla, sube una canción en «Ajustes avanzados».')
+  : (templateId.value ? '' : 'Elige una plantilla para el lote.'))
+async function batchSettings() {
+  let musicUpload: string | null = null
+  if (music.value) {
+    const f = music.value
+    musicUpload = (await upload(`/api/porrismo/upload?ext=${encodeURIComponent(ext(f))}`, f, () => {})).id
+  }
+  const refsUpload: { id: string, name: string }[] = []
+  for (const f of refs.value) {
+    refsUpload.push({ id: (await upload(`/api/porrismo/upload?ext=${encodeURIComponent(ext(f))}`, f, () => {})).id, name: f.name })
+  }
+  return {
+    template: noTemplate.value ? null : templateId.value,
+    description: description.value,
+    options: { ...o, darken: o.darken / 100, custom_endcard: usingOwnEndcard.value },
+    musicUpload,
+    musicName: music.value?.name,
+    refsUpload
   }
 }
 
