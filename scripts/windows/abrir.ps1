@@ -163,7 +163,7 @@ while ($true) {
   if ($firstRun) {
     for ($i = 0; $i -lt 60 -and -not (Port-Busy); $i++) { Start-Sleep -Seconds 1 }
     if (-not (Port-Busy)) { Fail 'La app no respondio a tiempo. Cierra esta ventana e intenta de nuevo.' }
-    Start-Process $Url
+    if (-not $env:LONC_NO_BROWSER) { Start-Process $Url }
     $firstRun = $false
   }
   Say '=================================================='
